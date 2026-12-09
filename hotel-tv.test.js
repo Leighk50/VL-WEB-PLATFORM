@@ -29,7 +29,7 @@ test('Video settings migrate older saved configurations and only publish validat
  const valid=clean(settings);assert.equal(valid.videos[0].title,'Welcome film');assert.deepEqual(publicFeed(content,valid,3).videos,valid.videos);
  for(const url of ['javascript:alert(1)','http://media.example/hotel.mp4','https://user:secret@media.example/hotel.mp4'])assert.throws(()=>clean({...settings,videos:[{title:'Film',url}]}));
  assert.throws(()=>clean({...settings,videos:Array(7).fill(settings.videos[0])}));
- const eventContent=structuredClone(content);eventContent.events[0].image='/uploads/event-123.jpg';assert.equal(publicFeed(eventContent,valid,3).events[0].image,'/uploads/event-123.jpg');
- eventContent.events[0].image='https://private.example/secret';assert.equal(publicFeed(eventContent,valid,3).events[0].image,'');
+ const eventContent=structuredClone(content);eventContent.events[0].image='/uploads/event-123.jpg';assert.equal(publicFeed(eventContent,valid,3,new Date('2026-10-10')).events[0].image,'/uploads/event-123.jpg');
+ eventContent.events[0].image='https://private.example/secret';assert.equal(publicFeed(eventContent,valid,3,new Date('2026-10-10')).events[0].image,'');
 });
 
