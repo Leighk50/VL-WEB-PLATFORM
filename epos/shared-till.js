@@ -3,6 +3,11 @@ const {randomUUID}=require("node:crypto");
 const {openTable,addOrder}=require("./shared-orders");
 async function getSession(pool,tableId){
  const result=await pool.query(`SELECT s.id AS "sessionId",s.version,t.id AS "tableId",
+  (s.reservation_id IS NOT NULL
+   OR EXISTS(SELECT 1 FROM epos_orders WHERE session_id=s.id)
+   OR EXISTS(SELECT 1 FROM epos_payments WHERE session_id=s.id)
+   OR EXISTS(SELECT 1 FROM epos_tabs b WHERE b.session_id=s.id AND
+     (b.label<>'Tab 1' OR b.status<>'open' OR EXISTS(SELECT 1 FROM epos_deposit_allocations a WHERE a.tab_id=b.id)))) AS occupied,
   COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.id,'label',b.label,'status',b.status,
    'items',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',l.id,'name',l.product_name,'pricePence',l.unit_price_pence,
     'quantity',l.quantity,'servingOption',l.serving_option,'modifiers',l.modifiers,'instructions',l.instructions,'status',o.status)
@@ -25,6 +30,7 @@ async function addTab(pool,sessionId,label){
   const result=await client.query(`INSERT INTO epos_tabs(id,session_id,label)
    VALUES($1,$2,$3) ON CONFLICT(session_id,label) DO UPDATE SET label=EXCLUDED.label
    RETURNING id,label`,[randomUUID(),sessionId,label]);
+  await client.query("UPDATE epos_sessions SET version=version+1 WHERE id=$1",[sessionId]);
   await client.query("COMMIT");return result.rows[0];
  }catch(e){await client.query("ROLLBACK");throw e}finally{client.release()}
 }
@@ -55,4 +61,27 @@ async function submitOrder(pool,catalogue,{tableId,tabId,requestId,lines},device
  if(!table.tabs.some(t=>t.id===tabId&&t.status==="open"))throw Error("Select an open bill tab");
  return addOrder(pool,{sessionId:table.sessionId,tabId,deviceId:device.id,requestId,lines:checked});
 }
-module.exports={getSession,addTab,validatedLines,submitOrder,openTable};
+async function attachQuickSale(pool,catalogue,{tableId,sessionId,tabId,requestId,lines},device){
+ const checked=validatedLines(catalogue,lines);
+ const text=value=>{
+  if(typeof value!=="string"||value.length>1000)throw Error("Invalid line details");
+  return value;
+ };
+ for(const [index,line] of lines.entries()){
+  const item=checked[index];
+  const modifier=text(line.modifier||"");
+  if(line.modifierProductId){
+   const mixer=catalogue.wet.find(p=>p.id===line.modifierProductId&&p.available&&p.category==="Soft Drinks");
+   const price=mixer?.priceLevelsPence?.[0];
+   if(!Number.isSafeInteger(price)||price<=0)throw Error("Mixer price unavailable");
+   item.unitPricePence+=price;
+  }
+  if(item.unitPricePence!==line.price)throw Error("Quick Sale price differs from the catalogue");
+  const note=text(line.note||"");
+  const details=[modifier,...(line.garnishes||[]),line.foodChoice||"",...(line.allergens||[]).map(value=>"ALLERGY: "+value)];
+  if(details.length>30)throw Error("Too many line details");
+  item.instructions=text([...details.filter(Boolean).map(text),note].filter(Boolean).join(" · "));
+ }
+ return addOrder(pool,{sessionId,tabId,deviceId:device.id,requestId,lines:checked,alreadySent:true,expectedTableId:tableId});
+}
+module.exports={attachQuickSale,getSession,addTab,validatedLines,submitOrder,openTable};

@@ -3,7 +3,7 @@ const {randomUUID}=require("node:crypto");
 const {getSession}=require("./shared-till");
 function buildBill(snapshot,tableNumber,tabId){
  if(!snapshot.sessionId)throw Error("table_not_open");
- const tabs=tabId?snapshot.tabs.filter(t=>t.id===tabId):snapshot.tabs;
+ const tabs=snapshot.tabs.filter(t=>(!t.status||t.status==="open")&&(!tabId||t.id===tabId));
  if(!tabs.length)throw Error("tab_not_found");
  const lines=[];
  for(const tab of tabs){
