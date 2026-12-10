@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan Village Limits card</title>
+<style>
+*{box-sizing:border-box}
+body{margin:24px;color:#192722;background:#f0f4f1;font:16px system-ui,sans-serif}
+main{max-width:520px;margin:auto}
+label{display:block;margin:10px 0}
+input,button{font:inherit;padding:10px;margin:4px 0}
+input{width:100%}
+video{width:100%;max-height:48vh;background:black;margin-top:12px}
+#result{white-space:pre-line;background:white;padding:16px;border-radius:8px}
+</style>
+</head>
+<body>
+<main>
+<a href="/">Return to EPOS</a>
+<h1>Scan card</h1>
+<form id="lookup">
+<label for="code">Scan with a till scanner or enter the card number</label>
+<input id="code" autofocus required maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="characters">
+<button>Look up</button>
+<button type="button" id="camera">Use camera</button>
+</form>
+<video id="video" playsinline muted hidden></video>
+<p id="result" role="status">Ready to scan.</p>
+</main>
+<script src="/card-camera.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const names={gift:"Gift card",loyalty:"Loyalty card",charity:"Charity voucher"};
+const messages={
+ invalid_card_code:"Check the code and scan again.",
+ card_not_found:"This card was not found for this venue.",
+ device_registration_required:"Register this till or iPad with EPOS before scanning.",
+ licence_expired_or_inactive:"This till's EPOS licence is inactive."
+};
+let stream;
+let opening=false;
+let cameraSession=0;
+let lookupNumber=0;
+let frame;
+const canvas=document.createElement("canvas");
+const context=canvas.getContext("2d",{willReadFrequently:true});
+
+function stopCamera(){
+ cameraSession++;
+ cancelAnimationFrame(frame);
+ stream?.getTracks().forEach(track=>track.stop());
+ stream=null;
+ $("video").srcObject=null;
+ $("video").hidden=true;
+ $("camera").textContent="Use camera";
+}
+
+async function lookup(code){
+ stopCamera();
+ const number=++lookupNumber;
+ $("result").textContent="Looking up card…";
+ try{
+  const res=await fetch("/api/cards/lookup",{method:"POST",headers:{Authorization:"Bearer "+(localStorage.getItem("vl_epos_device_token")||""),"Content-Type":"application/json"},body:JSON.stringify({code})});
+  const data=await res.json();
+  if(number!==lookupNumber)return;
+  if(!res.ok)throw Error(data.error);
+  $("result").textContent=names[data.card.kind]+"\n"+data.card.code+
+   (data.card.kind==="charity"?"\nMust be used in conjunction with 2 main meals.":"");
+ }catch(error){
+  if(number===lookupNumber)$("result").textContent=messages[error.message]||"Card lookup is unavailable. Try again.";
+ }
+ if(number===lookupNumber){$("code").value="";$("code").focus()}
+}
+
+function scan(){
+ if(!stream)return;
+ const video=$("video");
+ if(video.readyState>=2&&video.videoWidth){
+  const scale=Math.min(1,800/video.videoWidth);
+  canvas.width=Math.round(video.videoWidth*scale);
+  canvas.height=Math.round(video.videoHeight*scale);
+  context.drawImage(video,0,0,canvas.width,canvas.height);
+  const image=context.getImageData(0,0,canvas.width,canvas.height);
+  const qr=jsQR(image.data,image.width,image.height,{inversionAttempts:"dontInvert"});
+  if(qr&&/^VL-[0-9A-F]{24}$/.test(qr.data)){lookup(qr.data);return}
+ }
+ frame=requestAnimationFrame(scan);
+}
+
+$("lookup").onsubmit=event=>{event.preventDefault();lookup($("code").value)};
+$("camera").onclick=async()=>{
+ if(stream||opening){stopCamera();return}
+ if(!navigator.mediaDevices?.getUserMedia||typeof jsQR!=="function"){
+  $("result").textContent="Camera scanning is unavailable. Use the scanner or enter the card number.";
+  return;
+ }
+ const session=++cameraSession;
+ opening=true;
+ try{
+  const camera=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+  if(session!==cameraSession){camera.getTracks().forEach(track=>track.stop());return}
+  stream=camera;
+  $("video").srcObject=stream;
+  $("video").hidden=false;
+  await $("video").play();
+  if(session!==cameraSession)return;
+  $("camera").textContent="Stop camera";
+  $("result").textContent="Point the camera at the card’s QR code.";
+  scan();
+ }catch{
+  if(session===cameraSession){
+   stopCamera();
+   $("result").textContent="Could not open the camera. Check camera permission or enter the card number.";
+  }
+ }finally{opening=false}
+};
+window.addEventListener("pagehide",stopCamera);
+</script>
+</body>
+</html>

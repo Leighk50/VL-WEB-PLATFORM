@@ -15,6 +15,8 @@ const printerMonitoring=require("./printer-monitoring");
 const productManagement=require("./product-management");
 const screenLayouts=require("./screen-layouts");
 const catalogueReconciliation=require("./catalogue-reconciliation");
+const cards=require("./cards");
+const QRCode=require("qrcode");
 const catalogue=require("./catalogue-data.json");
 const databaseUrl=process.env.POSTGRESQLCONNSTR_EPOS_DATABASE_URL||process.env.EPOS_DATABASE_URL;
 const pool=databaseUrl?new Pool({connectionString:databaseUrl,connectionTimeoutMillis:5000,max:2}):null;
@@ -24,9 +26,49 @@ if(pool){
  setTimeout(renew,30000).unref();
  setInterval(renew,6*60*60*1000).unref();
 }
-const root=__dirname,files={"/":"index.html","/kitchen":"kitchen.html","/catalogue":"catalogue.html","/manager":"manager.html","/product-admin":"product-admin.html","/screen-designer":"screen-designer.html","/devices":"devices.html","/shared":"shared.html","/licensing":"licensing.html","/catalogue-data.json":"catalogue-data.json","/manifest.webmanifest":"manifest.webmanifest","/icon.svg":"icon.svg","/service-worker.js":"service-worker.js","/epos-mobile-v1.css":"epos-mobile-v1.css"};
+const root=__dirname,files={"/card-print":"card-print.html","/card-lookup":"card-lookup.html","/card-camera.js":"node_modules/jsqr/dist/jsQR.js","/":"index.html","/kitchen":"kitchen.html","/catalogue":"catalogue.html","/manager":"manager.html","/product-admin":"product-admin.html","/screen-designer":"screen-designer.html","/devices":"devices.html","/shared":"shared.html","/licensing":"licensing.html","/catalogue-data.json":"catalogue-data.json","/manifest.webmanifest":"manifest.webmanifest","/icon.svg":"icon.svg","/service-worker.js":"service-worker.js","/epos-mobile-v1.css":"epos-mobile-v1.css"};
 http.createServer(async(req,res)=>{
  const route=(req.url||"/").split("?")[0];
+ if(route==="/api/cards/batch"||route==="/api/cards/lookup"){
+  const reply=(code,data)=>{res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data))};
+  if(req.method!=="POST")return reply(405,{error:"method_not_allowed"});
+  if(!pool)return reply(503,{error:"database_unavailable"});
+  try{
+   const isBatch=route==="/api/cards/batch";
+   let device;
+   if(isBatch){
+    if(!authenticated(req,process.env.EPOS_STAGING_API_KEY))return reply(401,{error:"manager_authorisation_required"});
+   }else{
+    device=await authenticateDevice(pool,req);
+    if(!device||!["till","ipad","bar"].includes(device.kind))return reply(401,{error:"device_registration_required"});
+    if(device.kind==="till"&&process.env.EPOS_LICENSING_ENFORCED==="true"){
+     const licence=await licensing.status(pool,req.headers.authorization.slice(7));
+     if(!licence?.valid)return reply(403,{error:"licence_expired_or_inactive"});
+    }
+   }
+   let raw="";
+   for await(const chunk of req){raw+=chunk;if(raw.length>1024)return reply(413,{error:"payload_too_large"})}
+   let input;
+   try{input=JSON.parse(raw)}catch{return reply(400,{error:"invalid_json"})}
+   if(!input||typeof input!=="object")return reply(400,{error:"invalid_input"});
+   if(!isBatch){
+    const code=cards.normalizeCode(input.code);
+    if(!code)return reply(400,{error:"invalid_card_code"});
+    const card=await cards.lookupCard(pool,device.venue_id,code);
+    return card?reply(200,{card}):reply(404,{error:"card_not_found"});
+   }
+   if(typeof input.id!=="string"||!cards.uuidPattern.test(input.id))return reply(400,{error:"invalid_batch_id"});
+   const batch=input.reprint===true?await cards.getBatch(pool,input.id):await cards.registerBatch(pool,input);
+   if(!batch?.length)return reply(input.reprint===true?404:400,{error:"batch_unavailable"});
+   return reply(200,{id:input.id,cards:batch.map(card=>{
+    const modules=QRCode.create(card.code,{errorCorrectionLevel:"M"}).modules;
+    return {...card,size:modules.size,modules:Array.from(modules.data).join("")};
+   })});
+  }catch(error){
+   console.error("Card operation failed",error.code||error.name);
+   return reply(503,{error:"cards_unavailable"});
+  }
+ }
  if(route==="/api/print-service/enrol"){
   const reply=(code,data)=>{res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data))};
   if(req.method!=="POST")return reply(405,{error:"method_not_allowed"});
@@ -223,5 +265,5 @@ http.createServer(async(req,res)=>{
 
  if(req.method!=="GET"||!Object.hasOwn(files,route)){res.writeHead(404,{"Content-Type":"text/plain","Cache-Control":"no-store"});return res.end("Not found")}
  const file=path.join(root,files[route]);
- fs.readFile(file,(err,bytes)=>{if(err){res.writeHead(500);return res.end("Unavailable")}res.writeHead(200,{"Content-Type":route.endsWith(".json")||route.endsWith(".webmanifest")?"application/json; charset=utf-8":route.endsWith(".svg")?"image/svg+xml":route.endsWith(".js")?"application/javascript; charset=utf-8":route.endsWith(".css")?"text/css; charset=utf-8":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"});res.end(bytes)})
+ fs.readFile(file,(err,bytes)=>{if(err){res.writeHead(500);return res.end("Unavailable")}res.writeHead(200,{"Content-Type":route.endsWith(".json")||route.endsWith(".webmanifest")?"application/json; charset=utf-8":route.endsWith(".svg")?"image/svg+xml":route.endsWith(".js")?"application/javascript; charset=utf-8":route.endsWith(".css")?"text/css; charset=utf-8":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Content-Security-Policy":"default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"});res.end(bytes)})
 }).listen(process.env.PORT||8080,"0.0.0.0");

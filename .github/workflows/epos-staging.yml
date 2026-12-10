@@ -55,6 +55,7 @@ jobs:
           cp public/kitchen-display-preview.html epos-staging/kitchen.html
           cp public/epos-catalogue-preview.html epos-staging/catalogue.html
           cp epos/catalogue-import.json epos-staging/catalogue-data.json
+          cp epos/cards.js epos/card-print.html epos/card-lookup.html epos-staging/
           cp epos/staging-server.js epos-staging/server.js
           cp epos/shared-read-api.js epos-staging/shared-read-api.js
           cp epos/device-auth.js epos-staging/device-auth.js
