@@ -428,8 +428,8 @@ header h2 small{display:block;font-size:11px;font-weight:400;opacity:.8;margin-t
 }
 #moveQuick[hidden],.mobile-quick-move{display:none!important}
 @media(max-width:1000px){.mobile-quick-move{display:inline-block!important;margin:5px 8px}}
-#quickMoveDialog{width:min(420px,92vw)}
-#quickMoveDialog label,#quickMoveDialog select{display:block;width:100%;margin:8px 0}
+#quickMoveDialog,#tableMoveDialog{width:min(420px,92vw)}
+#quickMoveDialog label,#quickMoveDialog select,#tableMoveDialog label,#tableMoveDialog select{display:block;width:100%;margin:8px 0}
 </style>
 <header><h2>Lindus EPOS <small>The Village Limits</small></h2><span class="staging-label">STAGING · UI 10.28-C</span></header><nav id="nav"></nav><div id="printerAlert" role="status" hidden></div><main><div id="screen" class="panel"></div><aside class="panel"><h2 id="tableTitle"></h2><button id="mobileOrderToggle" type="button" aria-expanded="false">View order details</button><div id="tab"></div><h2 id="total"></h2><button id="printBills" class="print-bills">Print Table Bills</button><div class="sale-actions"><button id="send">Send Order</button><button id="pay">Pay / Record</button><button id="hold">Hold Sale</button><button id="moveQuick">Move to Table</button><button id="clear">Clear Draft</button></div><p class="muted order-storage-note">Orders saved in this browser only.</p></aside></main><div id="mobileBottomBar" aria-label="Mobile ordering controls"><button id="mobileTables" type="button">Tables</button><button id="mobileOrder" type="button">Order</button><button id="mobileSend" type="button">Send Order</button><button id="mobileBill" type="button">Bill</button><button id="mobileMore" type="button">More</button></div>
 <dialog id="dialog"><h2 id="itemTitle"></h2><label>Measure<select id="measure"></select></label><fieldset id="servingHeading" hidden class="serving-choice"><legend>Serve as</legend><label><input type="radio" name="servingOption" value="starter" checked> As Starter</label><label><input type="radio" name="servingOption" value="with_mains"> Serve with Mains</label><label><input type="radio" name="servingOption" value="main_portion"> Make into a Main (double price)</label></fieldset><fieldset id="foodChoicePanel" hidden class="serving-choice"><legend id="foodChoiceTitle">Food options</legend><div id="foodChoiceButtons" class="modifier-grid"></div></fieldset><label id="modifierHeading">Additions</label><div id="modifierButtons" class="modifier-grid"></div><p id="modifierHint" class="muted"></p><label id="garnishHeading">Ice & Garnishes — select any</label><div id="garnishButtons" class="modifier-grid"></div><label>Tab Assignment</label><div class="tab-assignment" id="tabAssignment"></div><p class="muted">Assign each item to a separate bill within this table.</p><label>Individual instructions<textarea id="note" rows="3"></textarea></label><button type="button" id="allergenToggle" aria-expanded="false">ALLERGENS · Optional</button><div id="allergenPanel" hidden><p class="muted">Select allergies declared for this individual dish. Chef must verify suitability.</p><div id="allergenChoices" class="modifier-grid"></div><label>Other declared allergy<input id="otherAllergy" maxlength="120" placeholder="e.g. Kiwi"></label></div><p><button id="cancel">Cancel</button><button id="add">Add item</button></p></dialog><div id="billPreview"></div>
@@ -440,6 +440,13 @@ header h2 small{display:block;font-size:11px;font-weight:400;opacity:.8;margin-t
  <p id="quickMoveStatus" role="status"></p>
  <button id="quickMoveConfirm" type="button">Move items</button>
  <button id="quickMoveCancel" type="button">Cancel</button>
+</dialog>
+<dialog id="tableMoveDialog" aria-labelledby="tableMoveTitle">
+ <h2 id="tableMoveTitle">Move table</h2>
+ <label for="tableDestination">Destination table</label><select id="tableDestination"></select>
+ <p id="tableMoveStatus" role="status"></p>
+ <button id="tableMoveConfirm" type="button">Move table</button>
+ <button id="tableMoveCancel" type="button">Cancel</button>
 </dialog>
 <script>
 const tables=[2,6,3,2,2,4,8,6,6,2,2];let items=[];
@@ -465,7 +472,7 @@ function displayShared(){
  const sent=[];
  for(const tab of sharedTable.tabs||[])for(const item of tab.items||[])sent.push({
   name:item.name,price:Number(item.pricePence)*Number(item.quantity),tab:tab.label,sent:true,
-  paid:false,measure:"",route:"",note:item.instructions||"",serverId:item.id
+  paid:tab.status==="paid",measure:"",route:"",note:item.instructions||"",serverId:item.id
  });
  state.tabs[table]=[...sent,...sharedDrafts[table]];
  state.tableTabs[table]=(sharedTable.tabs||[]).map(t=>t.label);
@@ -523,6 +530,7 @@ for(const id of ["send","pay","hold","clear"])$(id).disabled=view==="quick"&&Boo
 const screen=$("screen");screen.replaceChildren();const orderPanel=document.querySelector("main > aside.panel");orderPanel.hidden=view==="tables"||view==="kitchen"||view==="bar";document.getElementById("mobileBottomBar").hidden=!(view==="till"||view==="quick");
 if(view==="tables"){
  screen.append(node("h2","Table plan"));
+ if(sharedEnabled&&pendingTableMove)screen.append(button("Resolve pending table move",openTableMove));
  const info=node("p",sharedError?"Shared database: "+sharedError:sharedSnapshot?"Shared database connected · last checked "+new Date(sharedLastUpdated).toLocaleTimeString():"Checking shared database…");
  info.className="muted";screen.append(info);
  screen.append(button("Refresh shared tables",refreshSharedTables));
@@ -548,7 +556,8 @@ if(view==="quick"||view==="till"){
   finally{printTest.disabled=false}
  });
  if(view==="till")screen.append(printTest);
- if(view==="till"&&sharedEnabled&&sharedTable?.sessionId){
+ if(view==="till"&&sharedEnabled&&sharedTable?.sessionId&&Number(sharedTable.tableId)===table+1){
+  screen.append(button(pendingTableMove?"Resolve pending table move":"Move Table",openTableMove));
   const queueBill=async(tabId)=>{
    const token=localStorage.getItem("vl_epos_device_token");
    const payload={tableNumber:table+1};if(tabId)payload.tabId=tabId;
@@ -558,7 +567,7 @@ if(view==="quick"||view==="till"){
   };
   const printAll=button("PRINT TABLE BILL",async()=>{try{await queueBill()}catch(e){alert(e.message)}});
   screen.append(printAll);
-  for(const tab of sharedTable.tabs||[]){
+  for(const tab of (sharedTable.tabs||[]).filter(tab=>tab.status==="open")){
    const printTab=button("PRINT "+tab.label.toUpperCase(),async()=>{try{await queueBill(tab.id)}catch(e){alert(e.message)}});
    screen.append(printTab);
   }
@@ -625,6 +634,7 @@ function renderTabAssignment(){const box=$("tabAssignment");box.replaceChildren(
 const allergenNames=["Celery","Cereals containing gluten","Crustaceans","Eggs","Fish","Lupin","Milk","Molluscs","Mustard","Peanuts","Sesame","Soya","Sulphites","Tree nuts"];
 let declaredAllergens=[];
 function openItem(p){
+ if(view==="till"&&sharedEnabled&&(!sharedTable?.sessionId||Number(sharedTable.tableId)!==table+1))return alert("Wait for the table to connect before adding items.");
  if(view==="quick"&&state.quickTransfer)return alert("Retry Move to Table to finish the pending transfer.");
  product=p;foodChoice="";renderFoodOptions();$("servingHeading").hidden=p[1]!=="Starters";document.querySelector('input[name="servingOption"][value="starter"]').checked=true;selectedModifier="";selectedGarnishes=[];declaredAllergens=[];$("otherAllergy").value="";$("allergenPanel").hidden=true;$("allergenToggle").setAttribute("aria-expanded","false");renderAllergenChoices();selectedTab=view==="quick"?"Quick Sale":state.tableTabs[table][0];$("itemTitle").textContent=p[0];
  const measure=$("measure");measure.replaceChildren();
@@ -646,7 +656,7 @@ $("add").onclick=()=>{
  const servingOption=p[1]==="Starters"?document.querySelector('input[name="servingOption"]:checked').value:"standard";
  const basePrice=p[4]?p[4][m]:p[2];
  const finalPrice=(servingOption==="main_portion"?basePrice*2:basePrice)+extra;
- const entry={name:p[0],productId:p[6],plu:p[5]||null,route:p[3],servingOption,measure:p[4]?m:"",modifier:option?.name||"",modifierProductId:spirit?option?.id||null:null,modifierPLU:spirit?option?.plu||null:null,modifierPricePence:extra,garnishes:[...selectedGarnishes],tab:view==="quick"?"Quick Sale":selectedTab,price:finalPrice,note:$("note").value.trim(),foodChoice,allergens:[...declaredAllergens,...($("otherAllergy").value.trim()?[$("otherAllergy").value.trim()]:[])],sent:false};current().push(entry);if(view==="till"&&sharedEnabled)sharedDrafts[table].push(entry);
+ const entry={name:p[0],productId:p[6],plu:p[5]||null,route:p[3],servingOption,measure:p[4]?m:"",modifier:option?.name||"",modifierProductId:spirit?option?.id||null:null,modifierPLU:spirit?option?.plu||null:null,modifierPricePence:extra,garnishes:[...selectedGarnishes],tab:view==="quick"?"Quick Sale":selectedTab,price:finalPrice,note:$("note").value.trim(),foodChoice,allergens:[...declaredAllergens,...($("otherAllergy").value.trim()?[$("otherAllergy").value.trim()]:[])],sent:false};current().push(entry);if(view==="till"&&sharedEnabled){entry.draftSessionId=sharedTable?.sessionId;sharedDrafts[table].push(entry);}
  save();$("dialog").close();render();
 };
 function printTableBills(){
@@ -772,7 +782,7 @@ moveConfirm.onclick=async()=>{
     throw error;
    }
   }
-  const moved=state.quick.filter(item=>!sharedEnabled||!item.sent).map(item=>({...item,tab:label}));
+  const moved=state.quick.filter(item=>!sharedEnabled||!item.sent).map(item=>({...item,tab:label,draftSessionId:snapshot?.sessionId||pending?.sessionId}));
   const index=number-1;
   const previousTabs=state.tabs[index],previousQuick=state.quick;
   state.tabs[index]=[...previousTabs,...moved];
@@ -807,7 +817,9 @@ $("send").onclick=async()=>{
  if(!pending.length){show("quick");return}
  if(view==="till"&&sharedEnabled){
   if(sharedSubmitting)return;
-  if(!sharedTable?.sessionId)return alert("Table is not connected. Unsent items are retained.");
+  if(!sharedTable?.sessionId||Number(sharedTable.tableId)!==table+1)return alert("Table is not connected. Unsent items are retained.");
+  if(pending.some(item=>item.draftSessionId&&item.draftSessionId!==sharedTable.sessionId))
+   return alert("The original table session has moved or closed. These unsent items are retained here. Review them before re-entering them on the correct table.");
   if(pending.some(x=>!x.productId||!x.measure||x.modifier||x.garnishes?.length||x.note||x.foodChoice||x.allergens?.length))
    return alert("Shared staging currently supports plain catalogue items only. Additions, instructions and declared allergies require server support. This draft is retained and MUST NOT be treated as sent to the kitchen.");
   const groups=new Map();
@@ -881,6 +893,98 @@ async function loadCatalogue(){
 }
 async function checkPrinterHealth(){const banner=document.getElementById("printerAlert");const token=localStorage.getItem("vl_epos_device_token");if(!token)return;try{const r=await fetch("/api/print/status",{headers:{Authorization:"Bearer "+token},cache:"no-store"});if(!r.ok)return;const data=await r.json();const issues=(data.printers||[]).filter(p=>p.state!=="online"||Date.now()-new Date(p.checkedAt).getTime()>30000);banner.hidden=issues.length===0;banner.textContent=issues.map(p=>(p.role==="kitchen"?"KITCHEN":"RECEIPT")+" PRINTER "+(Date.now()-new Date(p.checkedAt).getTime()>30000?"STATUS STALE":p.state.toUpperCase())).join(" · ")}catch(e){banner.hidden=false;banner.textContent="Printer monitoring unavailable"}}
 checkPrinterHealth();setInterval(checkPrinterHealth,15000);
+const tableMoveDialog=$("tableMoveDialog"),tableDestination=$("tableDestination");
+const tableMoveConfirm=$("tableMoveConfirm"),tableMoveCancel=$("tableMoveCancel"),tableMoveStatus=$("tableMoveStatus");
+let tableMoveBusy=false,tableMoveCheck=0,tableMoveSource=null,tableMoveDestination=null;
+const tableMoveDraftKey="vl_epos_pending_table_move";
+let pendingTableMove;
+try{pendingTableMove=JSON.parse(localStorage.getItem(tableMoveDraftKey))}catch{}
+function openTableMove(){
+ if(!pendingTableMove&&(sharedSubmitting||sharedLoading||!sharedTable?.sessionId||Number(sharedTable.tableId)!==table+1))return;
+ tableMoveCheck++;
+ tableMoveSource=pendingTableMove?{number:pendingTableMove.from,id:pendingTableMove.sourceId}:{number:table+1,id:sharedTable.sessionId};
+ tableMoveDestination=null;
+ tableDestination.replaceChildren(new Option("Choose a table",""),...tables.flatMap((_,index)=>
+  index+1===tableMoveSource.number?[]:[new Option("Table "+(index+1),index+1)]));
+ tableDestination.disabled=Boolean(pendingTableMove);
+ tableMoveConfirm.disabled=!pendingTableMove;
+ tableMoveConfirm.textContent=pendingTableMove?"Retry move":"Move table";
+ tableMoveStatus.textContent=pendingTableMove?"Check the result of the pending move.":"";
+ $("tableMoveTitle").textContent="Move Table "+tableMoveSource.number;
+ if(pendingTableMove)tableDestination.value=pendingTableMove.to;
+ tableMoveDialog.showModal();
+}
+tableDestination.onchange=async()=>{
+ const check=++tableMoveCheck;
+ const to=Number(tableDestination.value);
+ tableMoveDestination=null;
+ tableMoveConfirm.disabled=true;
+ if(!to){tableMoveStatus.textContent="";return}
+ if([tableMoveSource.number,to].some(number=>sharedDrafts[number-1].length)){
+  tableMoveStatus.textContent="Send the unsent items on these tables before moving them.";
+  return;
+ }
+ tableMoveStatus.textContent="Checking Table "+to+"…";
+ try{
+  const snapshot=await sharedApi(to,"GET");
+  if(check!==tableMoveCheck)return;
+  tableMoveDestination=snapshot;
+  tableMoveConfirm.textContent=snapshot.occupied?"Confirm merge":"Move table";
+  tableMoveStatus.textContent=snapshot.occupied?
+   "Table "+to+" already has an open bill or reservation. Merge Table "+tableMoveSource.number+" into Table "+to+" and keep the bills on separate tabs?":
+   "Table "+to+" is empty.";
+  tableMoveConfirm.disabled=false;
+ }catch(error){
+  if(check===tableMoveCheck)tableMoveStatus.textContent="Could not check the destination. "+error.message;
+ }
+};
+tableMoveCancel.onclick=()=>tableMoveDialog.close();
+tableMoveDialog.oncancel=event=>{if(tableMoveBusy)event.preventDefault()};
+tableMoveConfirm.onclick=async()=>{
+ if(tableMoveBusy||(!pendingTableMove&&!tableMoveDestination))return;
+ const destination=tableMoveDestination;
+ const request=pendingTableMove||{
+  from:tableMoveSource.number,to:Number(tableDestination.value),sourceId:tableMoveSource.id,
+  destinationId:destination.sessionId??null,destinationVersion:destination.version,merge:destination.occupied===true,
+  requestId:crypto.randomUUID()
+ };
+ if(!pendingTableMove&&[request.from,request.to].some(number=>sharedDrafts[number-1].length)){
+  tableMoveStatus.textContent="Send the unsent items on these tables before moving them.";
+  return;
+ }
+ tableMoveBusy=true;
+ tableMoveConfirm.disabled=tableMoveCancel.disabled=tableDestination.disabled=true;
+ tableMoveStatus.textContent="Moving table…";
+ try{
+  localStorage.setItem(tableMoveDraftKey,JSON.stringify(request));
+  pendingTableMove=request;
+  await sharedApi(request.from,"POST",{action:"move",...request});
+  localStorage.removeItem(tableMoveDraftKey);
+  pendingTableMove=null;
+  table=request.to-1;
+  sharedTable=null;
+  sharedFailure="";
+  tableMoveDialog.close();
+  show("till");
+  await loadSharedTable(request.to);
+ }catch(error){
+  if(error.status===409){
+   localStorage.removeItem(tableMoveDraftKey);
+   pendingTableMove=null;
+   tableMoveDestination=null;
+  }
+  tableMoveStatus.textContent=error.message+(pendingTableMove?" Retry to confirm the result.":" Check the destination again.");
+  tableMoveConfirm.textContent=pendingTableMove?"Retry move":"Move table";
+  tableMoveConfirm.disabled=!pendingTableMove;
+  tableDestination.disabled=Boolean(pendingTableMove);
+  if(!pendingTableMove)tableDestination.value="";
+  render();
+ }finally{
+  tableMoveBusy=false;
+  tableMoveCancel.disabled=false;
+ }
+};
+
 render();loadCatalogue();setInterval(()=>{if(view==="tables")refreshSharedTables();if(sharedEnabled&&view==="till"&&!sharedLoading&&!sharedSubmitting)loadSharedTable(table+1)},5000);
 if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/service-worker.js").catch(error=>console.warn("PWA registration unavailable",error)))}
 </script></html>

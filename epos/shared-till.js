@@ -3,6 +3,11 @@ const {randomUUID}=require("node:crypto");
 const {openTable,addOrder}=require("./shared-orders");
 async function getSession(pool,tableId){
  const result=await pool.query(`SELECT s.id AS "sessionId",s.version,t.id AS "tableId",
+  (s.reservation_id IS NOT NULL
+   OR EXISTS(SELECT 1 FROM epos_orders WHERE session_id=s.id)
+   OR EXISTS(SELECT 1 FROM epos_payments WHERE session_id=s.id)
+   OR EXISTS(SELECT 1 FROM epos_tabs b WHERE b.session_id=s.id AND
+     (b.label<>'Tab 1' OR b.status<>'open' OR EXISTS(SELECT 1 FROM epos_deposit_allocations a WHERE a.tab_id=b.id)))) AS occupied,
   COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.id,'label',b.label,'status',b.status,
    'items',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',l.id,'name',l.product_name,'pricePence',l.unit_price_pence,
     'quantity',l.quantity,'servingOption',l.serving_option,'modifiers',l.modifiers,'instructions',l.instructions,'status',o.status)
@@ -25,6 +30,7 @@ async function addTab(pool,sessionId,label){
   const result=await client.query(`INSERT INTO epos_tabs(id,session_id,label)
    VALUES($1,$2,$3) ON CONFLICT(session_id,label) DO UPDATE SET label=EXCLUDED.label
    RETURNING id,label`,[randomUUID(),sessionId,label]);
+  await client.query("UPDATE epos_sessions SET version=version+1 WHERE id=$1",[sessionId]);
   await client.query("COMMIT");return result.rows[0];
  }catch(e){await client.query("ROLLBACK");throw e}finally{client.release()}
 }

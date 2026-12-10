@@ -5,6 +5,7 @@ const {authenticated,getTableSnapshot}=require("./shared-read-api");
 const {authenticateDevice}=require("./device-auth");
 const {startPairing,redeemPairing}=require("./device-pairing");
 const sharedTill=require("./shared-till");
+const {moveTable}=require("./table-moves");
 const licensing=require("./site-licensing");
 const approvals=require("./licence-approval");
 const masterTill=require("./master-till");
@@ -204,6 +205,13 @@ http.createServer(async(req,res)=>{
   try{
    for await(const chunk of req){body+=chunk;if(body.length>12000)return json(413,{error:"payload_too_large"})}
    const data=JSON.parse(body);
+   if(data.action==="move"){
+    try{return json(200,await moveTable(pool,{...data,from:tableId},device))}
+    catch(error){
+     if(error.code){console.error("Table move unavailable",error.code);return json(503,{error:"table_move_unavailable"})}
+     return json(409,{error:"table_move_rejected",message:error.message});
+    }
+   }
    if(data.action==="open")return json(200,await sharedTill.openTable(pool,{tableId}));
    if(data.action==="addTab"){
     const session=await sharedTill.getSession(pool,tableId);
