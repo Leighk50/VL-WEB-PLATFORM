@@ -20,7 +20,21 @@ const cards=require("./cards");
 const QRCode=require("qrcode");
 const catalogue=require("./catalogue-data.json");
 const databaseUrl=process.env.POSTGRESQLCONNSTR_EPOS_DATABASE_URL||process.env.EPOS_DATABASE_URL;
-const pool=databaseUrl?new Pool({connectionString:databaseUrl,connectionTimeoutMillis:5000,max:2}):null;
+const liveSetup=process.env.EPOS_SETUP_ONLY==="true";
+async function postgresIdentityToken(){
+ const endpoint=new URL(process.env.IDENTITY_ENDPOINT);
+ endpoint.searchParams.set("resource","https://ossrdbms-aad.database.windows.net");
+ endpoint.searchParams.set("api-version","2019-08-01");
+ const response=await fetch(endpoint,{headers:{"X-IDENTITY-HEADER":process.env.IDENTITY_HEADER},signal:AbortSignal.timeout(4000)});
+ if(!response.ok)throw Error("PostgreSQL managed identity token unavailable");
+ const token=(await response.json()).access_token;
+ if(typeof token!=="string"||!token)throw Error("PostgreSQL managed identity token missing");
+ return token;
+}
+const poolOptions={connectionTimeoutMillis:5000,max:2};
+const pool=process.env.EPOS_DB_AUTH==="managed-identity"?
+ new Pool({...poolOptions,ssl:{rejectUnauthorized:true},password:postgresIdentityToken}):
+ databaseUrl?new Pool({...poolOptions,connectionString:databaseUrl}):null;
 // Refresh only against an existing paid-through entitlement; never mark invoices paid here.
 if(pool){
  const renew=()=>licensing.renewPaidLicences(pool,"VL").catch(err=>console.error("Licence refresh failed",err.code||"database_error"));
@@ -30,6 +44,15 @@ if(pool){
 const root=__dirname,files={"/card-print":"card-print.html","/card-lookup":"card-lookup.html","/card-camera.js":"node_modules/jsqr/dist/jsQR.js","/":"index.html","/kitchen":"kitchen.html","/catalogue":"catalogue.html","/manager":"manager.html","/product-admin":"product-admin.html","/screen-designer":"screen-designer.html","/devices":"devices.html","/shared":"shared.html","/licensing":"licensing.html","/catalogue-data.json":"catalogue-data.json","/manifest.webmanifest":"manifest.webmanifest","/icon.svg":"icon.svg","/service-worker.js":"service-worker.js","/epos-mobile-v1.css":"epos-mobile-v1.css"};
 http.createServer(async(req,res)=>{
  const route=(req.url||"/").split("?")[0];
+ if(liveSetup&&(route!=="/health/database"||req.method!=="GET")){
+  const headers={"Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow"};
+  if(route!=="/"||req.method!=="GET"){
+   res.writeHead(503,headers);
+   return res.end("EPOS live setup is in progress.");
+  }
+  res.writeHead(200,{...headers,"Content-Type":"text/html; charset=utf-8"});
+  return res.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lindus EPOS · Live setup</title><main><h1>Lindus EPOS</h1><p>The Village Limits live environment is being prepared. Continue using your existing tills for service.</p></main></html>');
+ }
  if(route==="/api/cards/batch"||route==="/api/cards/lookup"){
   const reply=(code,data)=>{res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data))};
   if(req.method!=="POST")return reply(405,{error:"method_not_allowed"});
