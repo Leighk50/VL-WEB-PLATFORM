@@ -504,7 +504,7 @@ $("mobileOrder").onclick=()=>{if(view!=="till"&&view!=="quick")show("quick");els
 $("mobileSend").onclick=()=>$("send").click();
 $("mobileBill").onclick=()=>$("printBills").click();
 $("mobileMore").onclick=()=>{if(view==="till"||view==="quick"){mobileOrderExpanded=true;updateMobileOrder();document.querySelector("main > aside.panel").scrollIntoView({block:"start"})}else show("quick")};
-function render(){const nav=$("nav");nav.replaceChildren();for(const v of ["quick","tables","till","kitchen","bar","shared test","manager"]){const b=button(v.toUpperCase(),()=>v==="shared test"?location.assign("/shared"):v==="manager"?location.assign("/manager"):v==="till"?show("tables"):show(v));if(view===v)b.className="active";nav.append(b)}
+function render(){const nav=$("nav");nav.replaceChildren();for(const v of ["quick","tables","till","kitchen","bar","shared test","manager"]){const b=button(v.toUpperCase(),()=>v==="shared test"?location.assign("/shared"):v==="manager"?location.assign("/manager"):v==="till"?show("tables"):show(v));if(view===v)b.className="active";nav.append(b)}nav.append(button("SCAN CARD",()=>window.open("/card-lookup","_blank","noopener")));
 const screen=$("screen");screen.replaceChildren();const orderPanel=document.querySelector("main > aside.panel");orderPanel.hidden=view==="tables"||view==="kitchen"||view==="bar";document.getElementById("mobileBottomBar").hidden=!(view==="till"||view==="quick");
 if(view==="tables"){
  screen.append(node("h2","Table plan"));

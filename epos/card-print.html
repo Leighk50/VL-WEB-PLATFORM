@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print Village Limits cards</title>
+<style>
+*{box-sizing:border-box}
+body{margin:24px;color:#192722;background:#f0f4f1;font:16px system-ui,sans-serif}
+main{max-width:650px;margin:auto}
+section{background:white;padding:20px;margin:16px 0;border:1px solid #bfd0c7;border-radius:10px}
+label{display:block;margin:10px 0}
+input,select,button{font:inherit;padding:8px;max-width:100%}
+button{cursor:pointer}button:disabled{cursor:default}
+#managerKey,#batchId{width:100%}
+.card{background:white;color:black;width:85.6mm;height:54mm;display:grid;grid-template-columns:38mm 1fr;align-items:center;gap:1mm;padding:4mm}
+.card canvas{width:37mm;height:37mm;image-rendering:pixelated}
+.card strong,.card b,.card small,.card code{display:block}
+.card strong{font:700 14pt Georgia,serif;margin-bottom:2mm}
+.card b{font-size:12pt}.card small{font-size:9pt;margin-top:2mm}
+.card code{font-size:6pt;margin-top:2mm;overflow-wrap:anywhere}
+#preview{overflow-x:auto}
+@page{size:85.6mm 54mm;margin:0}
+@media print{
+ body{margin:0;background:white}
+ main{display:none}
+ #preview{overflow:visible}
+ .card{break-after:page}
+ .card:last-child{break-after:auto}
+}
+@media screen{
+ #preview{max-width:650px;margin:auto}
+ .card{border:1px solid #98a9a0;margin-bottom:10px}
+}
+</style>
+</head>
+<body>
+<main>
+<a href="/manager">Return to Manager</a>
+<h1>Print cards</h1>
+<section>
+<label for="managerKey">EPOS manager key</label>
+<input id="managerKey" type="password" autocomplete="off">
+<label for="kind">Card type</label>
+<select id="kind"><option value="gift">Gift card</option><option value="loyalty">Loyalty card</option><option value="charity">Charity voucher</option></select>
+<label for="quantity">Number of cards</label>
+<input id="quantity" type="number" min="1" max="100" step="1" value="1" required>
+<button type="button" id="create">Register batch</button>
+<label for="batchId">Batch reference</label>
+<input id="batchId" maxlength="36" autocomplete="off">
+<button type="button" id="recover">Load existing batch</button>
+</section>
+<section>
+<label for="selection">Cards to print</label>
+<select id="selection" disabled><option value="">All cards</option></select>
+<button type="button" id="print" disabled>Print</button>
+<p>Select the FARGO DTC4500e with CR80 landscape stock. Use 100% scale, no margins or browser headers, and one copy. Check one card before printing a batch.</p>
+<p id="status" role="status"></p>
+</section>
+</main>
+<div id="preview" aria-label="Card print preview"></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const names={gift:"Gift card",loyalty:"Loyalty card",charity:"Charity voucher"};
+let cards=[];
+let pending;
+let busy=false;
+const historyKey="vl_epos_last_card_batch";
+$("batchId").value=localStorage.getItem(historyKey)||"";
+
+function text(tag,value){
+ const element=document.createElement(tag);
+ element.textContent=value;
+ return element;
+}
+
+function render(){
+ const selected=$("selection").value;
+ const visible=selected?cards.filter(card=>card.code===selected):cards;
+ $("preview").replaceChildren(...visible.map(card=>{
+  const page=document.createElement("article");
+  page.className="card";
+  const qr=document.createElement("canvas");
+  const modulePixels=10;
+  qr.width=qr.height=(card.size+8)*modulePixels;
+  const pen=qr.getContext("2d");
+  pen.fillStyle="white";
+  pen.fillRect(0,0,qr.width,qr.height);
+  pen.fillStyle="black";
+  for(let y=0;y<card.size;y++){
+   for(let x=0;x<card.size;x++){
+    if(card.modules[y*card.size+x]==="1")pen.fillRect((x+4)*modulePixels,(y+4)*modulePixels,modulePixels,modulePixels);
+   }
+  }
+  const copy=document.createElement("div");
+  copy.append(text("strong","The Village Limits"),text("b",names[card.kind]));
+  if(card.kind==="charity")copy.append(text("small","Must be used in conjunction with 2 main meals."));
+  copy.append(text("code",card.code));
+  page.append(qr,copy);
+  return page;
+ }));
+}
+
+async function load(reprint){
+ if(busy)return;
+ const key=$("managerKey").value.trim();
+ if(!key){$("status").textContent="Enter the manager key.";return}
+ let payload;
+ if(reprint){
+  payload={id:$("batchId").value.trim(),reprint:true};
+ }else{
+  if(!$("quantity").reportValidity())return;
+  const kind=$("kind").value;
+  const quantity=$("quantity").valueAsNumber;
+  // Reuse the same request if the server commits but the response is lost.
+  if(!pending||pending.kind!==kind||pending.quantity!==quantity)pending={id:crypto.randomUUID(),kind,quantity};
+  payload=pending;
+  $("batchId").value=payload.id;
+  localStorage.setItem(historyKey,payload.id);
+ }
+ busy=true;
+ for(const id of ["create","recover","print","selection"])$(id).disabled=true;
+ $("preview").replaceChildren();
+ cards=[];
+ $("status").textContent="Contacting EPOS…";
+ try{
+  const res=await fetch("/api/cards/batch",{method:"POST",headers:{"x-epos-staging-key":key,"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const data=await res.json();
+  if(!res.ok)throw Error(data.error);
+  cards=data.cards;
+  pending=null;
+  $("batchId").value=data.id;
+  localStorage.setItem(historyKey,data.id);
+  $("selection").replaceChildren(new Option("All cards",""),...cards.map((card,index)=>new Option((index+1)+" · "+card.code,card.code)));
+  render();
+  $("status").textContent=cards.length+" registered card"+(cards.length===1?"":"s")+" ready to print.";
+ }catch(error){
+  $("status").textContent="Could not load cards ("+error.message+"). If the response was lost, retry or load the batch using its reference.";
+ }finally{
+  busy=false;
+  $("create").disabled=$("recover").disabled=false;
+  $("print").disabled=$("selection").disabled=cards.length===0;
+ }
+}
+$("create").onclick=()=>load(false);
+$("recover").onclick=()=>load(true);
+$("selection").onchange=render;
+$("print").onclick=()=>{if(cards.length)window.print()};
+</script>
+</body>
+</html>
