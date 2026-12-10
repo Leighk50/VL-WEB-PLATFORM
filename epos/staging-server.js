@@ -210,6 +210,13 @@ http.createServer(async(req,res)=>{
     if(!session.sessionId) return json(409,{error:"table_not_open"});
     return json(200,await sharedTill.addTab(pool,session.sessionId,data.label));
    }
+   if(data.action==="attachQuickSale"){
+    try{return json(200,await sharedTill.attachQuickSale(pool,catalogue,{...data,tableId},device))}
+    catch(error){
+     if(error.code){console.error("Quick Sale transfer unavailable",error.code);return json(503,{error:"transfer_unavailable"})}
+     return json(409,{error:"transfer_rejected",message:error.message});
+    }
+   }
    if(data.action==="order")return json(200,await sharedTill.submitOrder(pool,catalogue,{tableId,tabId:data.tabId,requestId:data.requestId,lines:data.lines},device));
    return json(400,{error:"unknown_action"});
   }catch(e){console.error("Shared till mutation",e.code||e.message);return json(409,{error:"operation_rejected",message:e.message})}

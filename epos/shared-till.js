@@ -55,4 +55,27 @@ async function submitOrder(pool,catalogue,{tableId,tabId,requestId,lines},device
  if(!table.tabs.some(t=>t.id===tabId&&t.status==="open"))throw Error("Select an open bill tab");
  return addOrder(pool,{sessionId:table.sessionId,tabId,deviceId:device.id,requestId,lines:checked});
 }
-module.exports={getSession,addTab,validatedLines,submitOrder,openTable};
+async function attachQuickSale(pool,catalogue,{tableId,sessionId,tabId,requestId,lines},device){
+ const checked=validatedLines(catalogue,lines);
+ const text=value=>{
+  if(typeof value!=="string"||value.length>1000)throw Error("Invalid line details");
+  return value;
+ };
+ for(const [index,line] of lines.entries()){
+  const item=checked[index];
+  const modifier=text(line.modifier||"");
+  if(line.modifierProductId){
+   const mixer=catalogue.wet.find(p=>p.id===line.modifierProductId&&p.available&&p.category==="Soft Drinks");
+   const price=mixer?.priceLevelsPence?.[0];
+   if(!Number.isSafeInteger(price)||price<=0)throw Error("Mixer price unavailable");
+   item.unitPricePence+=price;
+  }
+  if(item.unitPricePence!==line.price)throw Error("Quick Sale price differs from the catalogue");
+  const note=text(line.note||"");
+  const details=[modifier,...(line.garnishes||[]),line.foodChoice||"",...(line.allergens||[]).map(value=>"ALLERGY: "+value)];
+  if(details.length>30)throw Error("Too many line details");
+  item.instructions=text([...details.filter(Boolean).map(text),note].filter(Boolean).join(" · "));
+ }
+ return addOrder(pool,{sessionId,tabId,deviceId:device.id,requestId,lines:checked,alreadySent:true,expectedTableId:tableId});
+}
+module.exports={attachQuickSale,getSession,addTab,validatedLines,submitOrder,openTable};

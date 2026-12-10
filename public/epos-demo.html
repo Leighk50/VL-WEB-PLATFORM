@@ -426,9 +426,21 @@ header h2 small{display:block;font-size:11px;font-weight:400;opacity:.8;margin-t
  #printBills{background:#eaf2fa!important;color:#153d64!important;border:1px solid #cddfea!important}
  #mobileOrderToggle,#mobileBottomBar{display:none!important}
 }
+#moveQuick[hidden],.mobile-quick-move{display:none!important}
+@media(max-width:1000px){.mobile-quick-move{display:inline-block!important;margin:5px 8px}}
+#quickMoveDialog{width:min(420px,92vw)}
+#quickMoveDialog label,#quickMoveDialog select{display:block;width:100%;margin:8px 0}
 </style>
-<header><h2>Lindus EPOS <small>The Village Limits</small></h2><span class="staging-label">STAGING · UI 10.28-C</span></header><nav id="nav"></nav><div id="printerAlert" role="status" hidden></div><main><div id="screen" class="panel"></div><aside class="panel"><h2 id="tableTitle"></h2><button id="mobileOrderToggle" type="button" aria-expanded="false">View order details</button><div id="tab"></div><h2 id="total"></h2><button id="printBills" class="print-bills">Print Table Bills</button><div class="sale-actions"><button id="send">Send Order</button><button id="pay">Pay / Record</button><button id="hold">Hold Sale</button><button id="clear">Clear Draft</button></div><p class="muted order-storage-note">Orders saved in this browser only.</p></aside></main><div id="mobileBottomBar" aria-label="Mobile ordering controls"><button id="mobileTables" type="button">Tables</button><button id="mobileOrder" type="button">Order</button><button id="mobileSend" type="button">Send Order</button><button id="mobileBill" type="button">Bill</button><button id="mobileMore" type="button">More</button></div>
+<header><h2>Lindus EPOS <small>The Village Limits</small></h2><span class="staging-label">STAGING · UI 10.28-C</span></header><nav id="nav"></nav><div id="printerAlert" role="status" hidden></div><main><div id="screen" class="panel"></div><aside class="panel"><h2 id="tableTitle"></h2><button id="mobileOrderToggle" type="button" aria-expanded="false">View order details</button><div id="tab"></div><h2 id="total"></h2><button id="printBills" class="print-bills">Print Table Bills</button><div class="sale-actions"><button id="send">Send Order</button><button id="pay">Pay / Record</button><button id="hold">Hold Sale</button><button id="moveQuick">Move to Table</button><button id="clear">Clear Draft</button></div><p class="muted order-storage-note">Orders saved in this browser only.</p></aside></main><div id="mobileBottomBar" aria-label="Mobile ordering controls"><button id="mobileTables" type="button">Tables</button><button id="mobileOrder" type="button">Order</button><button id="mobileSend" type="button">Send Order</button><button id="mobileBill" type="button">Bill</button><button id="mobileMore" type="button">More</button></div>
 <dialog id="dialog"><h2 id="itemTitle"></h2><label>Measure<select id="measure"></select></label><fieldset id="servingHeading" hidden class="serving-choice"><legend>Serve as</legend><label><input type="radio" name="servingOption" value="starter" checked> As Starter</label><label><input type="radio" name="servingOption" value="with_mains"> Serve with Mains</label><label><input type="radio" name="servingOption" value="main_portion"> Make into a Main (double price)</label></fieldset><fieldset id="foodChoicePanel" hidden class="serving-choice"><legend id="foodChoiceTitle">Food options</legend><div id="foodChoiceButtons" class="modifier-grid"></div></fieldset><label id="modifierHeading">Additions</label><div id="modifierButtons" class="modifier-grid"></div><p id="modifierHint" class="muted"></p><label id="garnishHeading">Ice & Garnishes — select any</label><div id="garnishButtons" class="modifier-grid"></div><label>Tab Assignment</label><div class="tab-assignment" id="tabAssignment"></div><p class="muted">Assign each item to a separate bill within this table.</p><label>Individual instructions<textarea id="note" rows="3"></textarea></label><button type="button" id="allergenToggle" aria-expanded="false">ALLERGENS · Optional</button><div id="allergenPanel" hidden><p class="muted">Select allergies declared for this individual dish. Chef must verify suitability.</p><div id="allergenChoices" class="modifier-grid"></div><label>Other declared allergy<input id="otherAllergy" maxlength="120" placeholder="e.g. Kiwi"></label></div><p><button id="cancel">Cancel</button><button id="add">Add item</button></p></dialog><div id="billPreview"></div>
+<dialog id="quickMoveDialog" aria-labelledby="quickMoveTitle">
+ <h2 id="quickMoveTitle">Move Quick Sale to Table</h2>
+ <label for="quickMoveTable">Table</label><select id="quickMoveTable"></select>
+ <label for="quickMoveTab">Bill tab</label><select id="quickMoveTab"></select>
+ <p id="quickMoveStatus" role="status"></p>
+ <button id="quickMoveConfirm" type="button">Move items</button>
+ <button id="quickMoveCancel" type="button">Cancel</button>
+</dialog>
 <script>
 const tables=[2,6,3,2,2,4,8,6,6,2,2];let items=[];
 const mixers=["Tonic","Light Tonic","Elderflower Tonic","Mediterranean Tonic","Ginger Ale","Dash Coke","Dash Diet Coke","Dash Lemonade"],lager=["Top","Blackcurrant","Lime"];
@@ -445,7 +457,7 @@ const sharedDrafts=state.tabs.map(lines=>lines.filter(x=>!x.sent));
 const sharedApi=async(number,method,payload)=>{
  const response=await fetch("/api/till/tables/"+number,{method,headers:{Authorization:"Bearer "+sharedToken,...(payload?{"Content-Type":"application/json"}:{})},body:payload?JSON.stringify(payload):undefined,cache:"no-store"});
  const result=await response.json();
- if(!response.ok)throw Error(result.message||result.error||"Database unavailable");
+ if(!response.ok)throw Object.assign(Error(result.message||result.error||"Database unavailable"),{status:response.status});
  return result;
 };
 function displayShared(){
@@ -453,7 +465,7 @@ function displayShared(){
  const sent=[];
  for(const tab of sharedTable.tabs||[])for(const item of tab.items||[])sent.push({
   name:item.name,price:Number(item.pricePence)*Number(item.quantity),tab:tab.label,sent:true,
-  paid:false,measure:"",route:"",serverId:item.id
+  paid:false,measure:"",route:"",note:item.instructions||"",serverId:item.id
  });
  state.tabs[table]=[...sent,...sharedDrafts[table]];
  state.tableTabs[table]=(sharedTable.tabs||[]).map(t=>t.label);
@@ -505,6 +517,9 @@ $("mobileSend").onclick=()=>$("send").click();
 $("mobileBill").onclick=()=>$("printBills").click();
 $("mobileMore").onclick=()=>{if(view==="till"||view==="quick"){mobileOrderExpanded=true;updateMobileOrder();document.querySelector("main > aside.panel").scrollIntoView({block:"start"})}else show("quick")};
 function render(){const nav=$("nav");nav.replaceChildren();for(const v of ["quick","tables","till","kitchen","bar","shared test","manager"]){const b=button(v.toUpperCase(),()=>v==="shared test"?location.assign("/shared"):v==="manager"?location.assign("/manager"):v==="till"?show("tables"):show(v));if(view===v)b.className="active";nav.append(b)}nav.append(button("SCAN CARD",()=>window.open("/card-lookup","_blank","noopener")));
+$("moveQuick").hidden=view!=="quick";
+$("moveQuick").disabled=!state.quick.length;
+for(const id of ["send","pay","hold","clear"])$(id).disabled=view==="quick"&&Boolean(state.quickTransfer);
 const screen=$("screen");screen.replaceChildren();const orderPanel=document.querySelector("main > aside.panel");orderPanel.hidden=view==="tables"||view==="kitchen"||view==="bar";document.getElementById("mobileBottomBar").hidden=!(view==="till"||view==="quick");
 if(view==="tables"){
  screen.append(node("h2","Table plan"));
@@ -549,6 +564,7 @@ if(view==="quick"||view==="till"){
   }
  }
 }
+if(view==="quick"&&state.quick.length)screen.append(button("Move to Table",openQuickMove,"mobile-quick-move"));
 if(view==="quick"&&state.held.length){screen.append(button("Recall Held Sale ("+state.held.length+")",()=>{if(state.quick.length)return alert("Clear or hold the current quick sale first.");state.quick=state.held.pop();save();render()}))}
 if(view==="till"||view==="quick"){screen.append(node("h2",view==="quick"?"Quick Sale · Bar & Counter":"Table "+(table+1)+" · Ordering"));if(view==="till"&&sharedEnabled){const note=node("p",sharedFailure?"Shared ordering unavailable: "+sharedFailure:sharedTable?"Shared PostgreSQL ordering active":"Connecting to shared table…");note.className="muted";screen.append(note)}const dept=node("div");dept.className="department-tabs";for(const d of ["Food","Drinks"]){const b=button(d.toUpperCase(),()=>{department=d;category=categoryGroups[d][0];render()},department===d?"active":"");dept.append(b)}screen.append(dept);
 const tabs=node("div");tabs.className="category-tabs";for(const c of categoryGroups[department]){const b=button(c,()=>{category=c;render()},category===c?"active":"");tabs.append(b)}screen.append(tabs);
@@ -559,7 +575,7 @@ if(view!=="quick"&&view!=="till"){return;} $("tableTitle").textContent=label();c
 const qty=node("span",String(i.quantity||1));qty.className="order-qty";qty.style.setProperty("grid-column","1");
 const description=node("span",i.name+(i.measure?" · "+i.measure:"")+(i.modifier?"\n↳ "+i.modifier:"")+(i.garnishes?.length?"\n↳ "+i.garnishes.join(" + "):"")+(i.note?"\nNOTE: "+i.note:"")+(i.foodChoice?"\n↳ "+i.foodChoice:"")+(i.servingOption==="with_mains"?"\nSERVE WITH MAINS":i.servingOption==="main_portion"?"\nMAIN PORTION":""));description.className="order-description";description.style.setProperty("grid-column","2");description.style.setProperty("min-width","0");description.style.whiteSpace="pre-line";
 const price=node("span",money(i.price));price.className="order-price";price.style.setProperty("grid-column","3");price.style.setProperty("justify-self","end");price.style.setProperty("text-align","right");price.style.setProperty("white-space","nowrap");
-line.append(qty,description,price);if(!i.sent)line.classList.add("unsent-item");if(i.paid)line.append(node("small","PAID"));if(!i.sent&&!i.paid)line.append(button("Remove",()=>{if(view==="till"&&sharedEnabled){const n=sharedDrafts[table].indexOf(i);if(n>=0)sharedDrafts[table].splice(n,1)}current().splice(index,1);save();render()}));tab.append(line)});$("total").textContent="Qty "+quantity+"   ·   Total "+money(total);$("printBills").hidden=view!=="till";}
+line.append(qty,description,price);if(!i.sent)line.classList.add("unsent-item");if(i.paid)line.append(node("small","PAID"));if(!i.sent&&!i.paid&&!(view==="quick"&&state.quickTransfer))line.append(button("Remove",()=>{if(view==="till"&&sharedEnabled){const n=sharedDrafts[table].indexOf(i);if(n>=0)sharedDrafts[table].splice(n,1)}current().splice(index,1);save();render()}));tab.append(line)});$("total").textContent="Qty "+quantity+"   ·   Total "+money(total);$("printBills").hidden=view!=="till";}
 let foodChoice="";
 function foodOptions(p){
  if(p[3]!=="kitchen")return null;
@@ -609,6 +625,7 @@ function renderTabAssignment(){const box=$("tabAssignment");box.replaceChildren(
 const allergenNames=["Celery","Cereals containing gluten","Crustaceans","Eggs","Fish","Lupin","Milk","Molluscs","Mustard","Peanuts","Sesame","Soya","Sulphites","Tree nuts"];
 let declaredAllergens=[];
 function openItem(p){
+ if(view==="quick"&&state.quickTransfer)return alert("Retry Move to Table to finish the pending transfer.");
  product=p;foodChoice="";renderFoodOptions();$("servingHeading").hidden=p[1]!=="Starters";document.querySelector('input[name="servingOption"][value="starter"]').checked=true;selectedModifier="";selectedGarnishes=[];declaredAllergens=[];$("otherAllergy").value="";$("allergenPanel").hidden=true;$("allergenToggle").setAttribute("aria-expanded","false");renderAllergenChoices();selectedTab=view==="quick"?"Quick Sale":state.tableTabs[table][0];$("itemTitle").textContent=p[0];
  const measure=$("measure");measure.replaceChildren();
  for(const m of Object.keys(p[4]||{"Standard":p[2]}))measure.append(new Option(m,m));
@@ -670,6 +687,119 @@ $("printBills").onclick=async()=>{
   if(!response.ok)throw Error(result.error||"Unable to queue bill");
  }catch(error){alert("Bill printing failed: "+error.message)}
  finally{buttonElement.disabled=false}
+};
+let quickMoveBusy=false,quickMoveGeneration=0,quickMoveTarget=null;
+const quickMoveDialog=$("quickMoveDialog"),moveTable=$("quickMoveTable"),moveTab=$("quickMoveTab");
+const moveConfirm=$("quickMoveConfirm"),moveCancel=$("quickMoveCancel"),moveStatus=$("quickMoveStatus");
+function openQuickMove(){
+ if(view!=="quick"||!state.quick.length)return;
+ const pending=state.quickTransfer;
+ moveTable.replaceChildren(new Option("Choose a table",""),...tables.map((_,index)=>new Option("Table "+(index+1),index+1)));
+ moveTab.replaceChildren();
+ quickMoveGeneration++;
+ quickMoveTarget=null;
+ moveTable.disabled=moveTab.disabled=Boolean(pending);
+ moveConfirm.disabled=!pending;
+ moveStatus.textContent=pending?"Retry to finish the pending transfer.":"";
+ if(pending){
+  moveTable.value=pending.number;
+  moveTab.add(new Option(pending.label,pending.tabId));
+ }
+ quickMoveDialog.showModal();
+}
+$("moveQuick").onclick=openQuickMove;
+moveCancel.onclick=()=>quickMoveDialog.close();
+quickMoveDialog.oncancel=event=>{if(quickMoveBusy)event.preventDefault()};
+moveTable.onchange=async()=>{
+ const generation=++quickMoveGeneration;
+ const number=Number(moveTable.value);
+ moveConfirm.disabled=true;
+ moveTab.replaceChildren();
+ quickMoveTarget=null;
+ if(!number){moveStatus.textContent="";return}
+ moveStatus.textContent="Loading bill tabs…";
+ try{
+  const snapshot=sharedEnabled?await sharedApi(number,"GET"):null;
+  if(generation!==quickMoveGeneration)return;
+  quickMoveTarget=snapshot;
+  const tabs=snapshot?(snapshot.sessionId?snapshot.tabs.filter(tab=>tab.status==="open"):[{label:"Tab 1",id:""}]):
+   state.tableTabs[number-1].map(label=>({label,id:label}));
+  moveTab.replaceChildren(...tabs.map(tab=>new Option(tab.label,tab.id)));
+  moveStatus.textContent=tabs.length?"":"This table has no open bill tabs.";
+  moveConfirm.disabled=!tabs.length;
+ }catch(error){
+  if(generation===quickMoveGeneration)moveStatus.textContent="Could not load bill tabs. "+error.message;
+ }
+};
+moveConfirm.onclick=async()=>{
+ if(quickMoveBusy||!state.quick.length)return;
+ let pending=state.quickTransfer;
+ const number=pending?.number||Number(moveTable.value);
+ const selected=moveTab.selectedOptions[0];
+ const label=pending?.label||selected?.text;
+ if(!number||!label)return;
+ quickMoveBusy=true;
+ moveConfirm.disabled=moveCancel.disabled=moveTable.disabled=moveTab.disabled=true;
+ moveStatus.textContent="Moving items…";
+ try{
+  let snapshot=quickMoveTarget;
+  if(sharedEnabled&&!pending){
+   if(!snapshot)throw Error("Choose the table again.");
+   if(!snapshot.sessionId)await sharedApi(number,"POST",{action:"open"});
+   const latest=await sharedApi(number,"GET");
+   if(snapshot.sessionId&&latest.sessionId!==snapshot.sessionId)throw Error("This table changed. Choose it again.");
+   const target=latest.tabs.find(tab=>tab.status==="open"&&(snapshot.sessionId?tab.id===selected.value:tab.label===label));
+   if(!target)throw Error("The selected bill tab is no longer open.");
+   snapshot=latest;
+   if(state.quick.some(item=>item.sent)){
+    pending={number,label,sessionId:latest.sessionId,tabId:target.id,requestId:crypto.randomUUID()};
+    state.quickTransfer=pending;
+    try{save()}catch(error){delete state.quickTransfer;throw error}
+   }
+  }
+  if(pending){
+   try{
+    const lines=state.quick.filter(item=>item.sent).map(({productId,measure,price,modifier,modifierProductId,garnishes,note,foodChoice,allergens,servingOption})=>({
+     productId,measure,price,modifier,modifierProductId,garnishes,note,foodChoice,allergens,servingOption,quantity:1
+    }));
+    await sharedApi(number,"POST",{action:"attachQuickSale",...pending,lines});
+   }catch(error){
+    if(error.status===409||error.status===413){
+     delete state.quickTransfer;
+     pending=null;
+     save();
+    }
+    throw error;
+   }
+  }
+  const moved=state.quick.filter(item=>!sharedEnabled||!item.sent).map(item=>({...item,tab:label}));
+  const index=number-1;
+  const previousTabs=state.tabs[index],previousQuick=state.quick;
+  state.tabs[index]=[...previousTabs,...moved];
+  state.quick=[];
+  delete state.quickTransfer;
+  try{save()}catch(error){
+   state.tabs[index]=previousTabs;
+   state.quick=previousQuick;
+   if(pending)state.quickTransfer=pending;
+   throw error;
+  }
+  if(sharedEnabled)sharedDrafts[index].push(...moved);
+  table=index;
+  sharedTable=snapshot;
+  sharedFailure="";
+  quickMoveDialog.close();
+  show("till");
+  if(sharedEnabled)loadSharedTable(number);
+ }catch(error){
+  moveStatus.textContent="Quick Sale retained. "+error.message;
+  moveConfirm.disabled=false;
+  moveTable.disabled=moveTab.disabled=Boolean(state.quickTransfer);
+  render();
+ }finally{
+  quickMoveBusy=false;
+  moveCancel.disabled=false;
+ }
 };
 $("send").onclick=async()=>{
  if(view!=="till"&&view!=="quick")return;
