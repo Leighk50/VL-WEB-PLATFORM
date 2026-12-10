@@ -1,0 +1,14 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict");
+const {compareCatalogue,auditCatalogue}=require("./catalogue-drift-audit");
+const p={"sourceId":"sample","name":"Example","category":"Mains","active":true,"printerRole":"kitchen","pricePence":1200,"measures":{"Standard":1200,"Large":1500}};
+const d={"sourceId":"sample","name":"Example","category":"Mains","active":true,"printerRole":"kitchen","pricePence":1200,"measures":{"Standard":1200,"Large":1500},"legacySourceId":"sample"};
+test("identical",async()=>{assert.ok(await (()=>compareCatalogue([p],[{...d,measures:{Large:1500,Standard:1200}}]).readyForReview===true)())});
+test("price and measures drift",async()=>{assert.ok(await (()=>JSON.stringify(compareCatalogue([p],[{...d,pricePence:1300,measures:{Standard:1300,Large:1500}}]).differences[0].fields)==='["pricePence","measures"]')())});
+test("sold out or disabled drift",async()=>{assert.ok(await (()=>compareCatalogue([p],[{...d,active:false}]).differences[0].fields.includes("active"))())});
+test("missing product",async()=>{assert.ok(await (()=>compareCatalogue([p],[]).differences[0].fields[0]==="missing_database_product")())});
+test("obsolete mapped product",async()=>{assert.ok(await (()=>compareCatalogue([],[d]).differences[0].fields[0]==="missing_legacy_product")())});
+test("unmapped active product",async()=>{assert.ok(await (()=>compareCatalogue([p],[d,{...d,legacySourceId:null}]).readyForReview===false)())});
+test("duplicate fails closed",async()=>{assert.ok(await (()=>{try{compareCatalogue([p],[d,d]);return false}catch(e){return e.message==="invalid_database_mapping"}})())});
+test("null measures fails closed",async()=>{assert.ok(await (()=>compareCatalogue([p],[{...d,measures:null}]).readyForReview===false)())});
+test("venue scoped read only",async()=>{assert.ok(await (async()=>{const calls=[];const pool={query:async(sql,args)=>{calls.push([sql,args]);return calls.length===1?{rowCount:1,rows:[{id:"venue-fixture"}]}:{rows:[d]}}};const result=await auditCatalogue(pool,[p]);return result.readyForReview&&calls.length===2&&calls.every(x=>x[0].startsWith("SELECT"))&&calls[1][1][0]==="venue-fixture"})())});
