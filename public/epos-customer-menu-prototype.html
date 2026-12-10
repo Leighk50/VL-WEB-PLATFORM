@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Village Limits | Electronic menu demonstration</title>
+<style>
+:root{color-scheme:light;font-size:18px;background:#e8e2d5;color:#282821}
+*{box-sizing:border-box}body{margin:0;font-family:Georgia,serif}main{max-width:850px;min-height:100vh;margin:auto;padding:clamp(20px,5vw,54px);background:#fcf9f0}
+header{text-align:center;border-bottom:1px solid #a58c58;padding-bottom:20px}h1{font-size:2.2rem;font-weight:normal;margin:.5em 0}.eyebrow{font: .7rem system-ui;letter-spacing:.2em}
+nav,.controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:16px 0}button{font:inherit;min-height:48px;padding:10px 16px;border:1px solid #75684e;border-radius:5px;background:transparent;color:inherit;cursor:pointer}button[aria-pressed=true]{background:#39372b;color:#fff}button:focus-visible{outline:3px solid #176aa4;outline-offset:3px}
+h2{text-align:center;font-weight:normal;font-size:1.7rem}.dish{padding:18px 0;border-bottom:1px solid #d4cbb8}.line{display:flex;gap:14px;justify-content:space-between}.line h3{font-size:1.15rem;margin:0}.price{white-space:nowrap}.description{line-height:1.5;margin:8px 0}.notice{font: .85rem/1.5 system-ui;background:#ede6d4;padding:12px;border-radius:5px}.demo{font: .75rem system-ui;text-align:center;letter-spacing:.04em;color:#51452f}
+footer{text-align:center;margin-top:32px;font: .85rem/1.5 system-ui} [hidden]{display:none!important}
+</style></head><body><main>
+<header><div class="demo">DESIGN DEMONSTRATION · NOT FOR SERVICE</div><p class="eyebrow">WOODHALL SPA</p><h1>The Village Limits</h1><p>Food worth coming out for</p></header>
+<div class="controls"><button id="size" aria-pressed="false">Larger text</button><button id="reset">Start again</button><button id="simulate" aria-pressed="false">Test stale menu</button></div>
+<p class="notice" id="status" role="status">Sample menu only. Prices and descriptions are illustrative; allergen information is not verified.</p>
+<nav id="sections" aria-label="Menu courses"></nav><section aria-labelledby="course"><h2 id="course"></h2><div id="dishes"></div></section>
+<footer>For allergies or dietary requirements, please speak to your server before ordering. This demonstration cannot be used to confirm allergens.<p>Personal table service · No ordering or payment on this device</p></footer>
+</main><script>
+"use strict";
+const sample={Starters:[{name:"King scallop",description:"Crispy black pudding, parsnip purée and bacon crisp",pence:1295}],Mains:[{name:"Côte de boeuf",description:"Rosemary and truffle salted chips, Caesar salad, peppercorn and Béarnaise sauces",pence:4995},{name:"Example seasonal main",description:"Demonstration of sold-out display",pence:2295,soldOut:true}],Desserts:[{name:"Raspberry ripple baked Alaska",description:"Victoria sponge, raspberry ripple ice cream and meringue",pence:995}],Wine:[{name:"Example wine selection",description:"Please ask your server for a recommendation",pence:null}]};
+let section="Starters",large=false,stale=false;
+const byId=id=>document.getElementById(id), money=new Intl.NumberFormat("en-GB",{style:"currency",currency:"GBP"});
+function el(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
+function render(){
+ byId("sections").replaceChildren();for(const key of Object.keys(sample)){const b=el("button",key);b.setAttribute("aria-pressed",String(key===section));b.onclick=()=>{section=key;render();byId("sections").querySelector('[aria-pressed="true"]').focus()};byId("sections").append(b)}
+ byId("course").textContent=section;byId("dishes").replaceChildren();
+ byId("status").textContent=stale?"Menu cannot be verified. Please ask your server for the current printed menu, prices and allergen information.":"Sample menu only. Prices and descriptions are illustrative; allergen information is not verified.";
+ byId("simulate").setAttribute("aria-pressed",String(stale));byId("simulate").textContent=stale?"Restore demo connection":"Test stale menu";
+ if(stale)return;
+ for(const item of sample[section]){const a=el("article","","dish"),line=el("div","","line");line.append(el("h3",item.name),el("span",item.soldOut?"Unavailable":item.pence===null?"":money.format(item.pence/100),"price"));a.append(line,el("p",item.description,"description"));byId("dishes").append(a)}
+}
+function setSize(){document.documentElement.style.fontSize=large?"23px":"18px";byId("size").setAttribute("aria-pressed",String(large));byId("size").textContent=large?"Standard text":"Larger text"}
+byId("size").onclick=()=>{large=!large;setSize()};
+byId("reset").onclick=()=>{section="Starters";large=false;setSize();render();window.scrollTo(0,0)};
+byId("simulate").onclick=()=>{stale=!stale;render()};render();
+</script></body></html>
