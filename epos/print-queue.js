@@ -17,15 +17,15 @@ async function claimNext(pool,master){
  ORDER BY j.created_at,j.id FOR UPDATE SKIP LOCKED LIMIT 1
  ) UPDATE epos_print_jobs j SET status='claimed',claimed_at=now(),claimed_by=$2
  FROM next WHERE j.id=next.id
- RETURNING j.id,j.job_type AS "jobType",j.payload`,[master.venue_id,master.id]);
+ RETURNING j.id,j.printer_role AS "printerRole",j.job_type AS "jobType",j.payload`,[master.venue_id,master.id]);
   await client.query("COMMIT");return r.rows[0]||null;
  }catch(e){await client.query("ROLLBACK");throw e}finally{client.release()}
 }
 async function complete(pool,master,{id,outcome}){
- if(!/^[0-9a-f-]{36}$/i.test(id||"")||!["printed","review"].includes(outcome))throw Error("invalid_acknowledgement");
- const r=await pool.query(`UPDATE epos_print_jobs SET status=$3,completed_at=now()
- WHERE id=$1 AND claimed_by=$2 AND status='claimed'
- RETURNING id,status`,[id,master.id,outcome]);
+ if(typeof id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!["printed","review"].includes(outcome))throw Error("invalid_acknowledgement");
+ const r=await pool.query(`UPDATE epos_print_jobs SET status=$3,completed_at=COALESCE(completed_at,now())
+ WHERE id=$1 AND claimed_by=$2 AND venue_id=$4 AND (status='claimed' OR status=$3)
+ RETURNING id,status`,[id,master.id,outcome,master.venue_id]);
  if(r.rowCount!==1)throw Error("job_not_claimed_by_master");
  return r.rows[0];
 }
