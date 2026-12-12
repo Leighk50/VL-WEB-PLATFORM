@@ -18,7 +18,7 @@ video{width:100%;max-height:48vh;background:black;margin-top:12px}
 <body>
 <main>
 <a href="/">Return to EPOS</a>
-<h1>Scan card</h1>
+<h1>Scan card</h1><button id="staffLogout" hidden>Switch staff / lock</button>
 <form id="lookup">
 <label for="code">Scan with a till scanner or enter the card number</label>
 <input id="code" autofocus required maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="characters">
@@ -28,7 +28,7 @@ video{width:100%;max-height:48vh;background:black;margin-top:12px}
 <video id="video" playsinline muted hidden></video>
 <p id="result" role="status">Ready to scan.</p>
 </main>
-<script src="/card-camera.js"></script>
+<script src="/card-camera.js"></script><script src="/staff-login.js"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -62,7 +62,7 @@ async function lookup(code){
  const number=++lookupNumber;
  $("result").textContent="Looking up card…";
  try{
-  const res=await fetch("/api/cards/lookup",{method:"POST",headers:{Authorization:"Bearer "+(localStorage.getItem("vl_epos_device_token")||""),"Content-Type":"application/json"},body:JSON.stringify({code})});
+  const res=await fetch("/api/cards/lookup",{method:"POST",headers:{...await lindusStaff.headers("cards.lookup"),"Content-Type":"application/json"},body:JSON.stringify({code})});
   const data=await res.json();
   if(number!==lookupNumber)return;
   if(!res.ok)throw Error(data.error);
@@ -116,6 +116,7 @@ $("camera").onclick=async()=>{
   }
  }finally{opening=false}
 };
+lindusStaff.config().then(on=>{$("staffLogout").hidden=!on}).catch(()=>{});$("staffLogout").onclick=async()=>{stopCamera();lookupNumber++;await lindusStaff.logout();$("result").textContent="Locked.";};
 window.addEventListener("pagehide",stopCamera);
 </script>
 </body>
