@@ -17,6 +17,8 @@ const productManagement=require("./product-management");
 const screenLayouts=require("./screen-layouts");
 const catalogueReconciliation=require("./catalogue-reconciliation");
 const cards=require("./cards");
+const staffAuth=require("./staff-auth");
+const staffPinEnabled=process.env.EPOS_STAFF_PIN_ENABLED==="true";
 const QRCode=require("qrcode");
 const catalogue=require("./catalogue-data.json");
 const databaseUrl=process.env.POSTGRESQLCONNSTR_EPOS_DATABASE_URL||process.env.EPOS_DATABASE_URL;
@@ -30,14 +32,46 @@ if(pool){
 const root=__dirname,files={"/card-print":"card-print.html","/card-lookup":"card-lookup.html","/card-camera.js":"node_modules/jsqr/dist/jsQR.js","/":"index.html","/kitchen":"kitchen.html","/catalogue":"catalogue.html","/manager":"manager.html","/product-admin":"product-admin.html","/screen-designer":"screen-designer.html","/devices":"devices.html","/shared":"shared.html","/licensing":"licensing.html","/catalogue-data.json":"catalogue-data.json","/manifest.webmanifest":"manifest.webmanifest","/icon.svg":"icon.svg","/service-worker.js":"service-worker.js","/epos-mobile-v1.css":"epos-mobile-v1.css"};
 http.createServer(async(req,res)=>{
  const route=(req.url||"/").split("?")[0];
+ if(route==="/api/staff/config"){
+  res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});return res.end(JSON.stringify({enabled:staffPinEnabled}));
+ }
+ if(route.startsWith("/api/staff/")){
+  const reply=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data))};
+  if(!staffPinEnabled||!pool)return reply(503,{error:"staff_pin_unavailable"});
+  if(req.method!=="POST")return reply(405,{error:"method_not_allowed"});
+  try{
+   const device=await authenticateDevice(pool,req);
+   if(!device||!["till","ipad","bar"].includes(device.kind))return reply(401,{error:"device_registration_required"});
+   let raw="";for await(const chunk of req){raw+=chunk;if(raw.length>4096)return reply(413,{error:"payload_too_large"})}
+   const input=JSON.parse(raw||"{}"),secret=process.env.EPOS_STAFF_PIN_SECRET;
+   if(route==="/api/staff/create"){
+    if(!authenticated(req,process.env.EPOS_STAGING_API_KEY))return reply(403,{error:"setup_authorisation_required"});
+    return reply(200,await staffAuth.createStaff(pool,device,input,secret));
+   }
+   if(route==="/api/staff/login"){
+    const result=await staffAuth.login(pool,device,input.pin,secret);
+    return result?reply(200,result):reply(401,{error:"pin_invalid_or_temporarily_locked"});
+   }
+   if(route==="/api/staff/logout"){await staffAuth.logout(pool,device,req.headers["x-epos-staff-session"]);return reply(200,{ok:true})}
+   return reply(404,{error:"unknown_endpoint"});
+  }catch(e){return reply(400,{error:"staff_operation_rejected"})}
+ }
  if(route==="/api/cards/batch"||route==="/api/cards/lookup"){
   const reply=(code,data)=>{res.writeHead(code,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data))};
   if(req.method!=="POST")return reply(405,{error:"method_not_allowed"});
   if(!pool)return reply(503,{error:"database_unavailable"});
   try{
    const isBatch=route==="/api/cards/batch";
-   let device;
-   if(isBatch){
+   let device,staff;
+   if(staffPinEnabled){
+    device=await authenticateDevice(pool,req);
+    if(!device||!["till","ipad","bar"].includes(device.kind))return reply(401,{error:"device_registration_required"});
+    staff=await staffAuth.authorise(pool,device,req.headers["x-epos-staff-session"],isBatch?"cards.print":"cards.lookup");
+    if(!staff)return reply(403,{error:"staff_permission_required"});
+    if(device.kind==="till"&&process.env.EPOS_LICENSING_ENFORCED==="true"){
+     const licence=await licensing.status(pool,req.headers.authorization.slice(7));if(!licence?.valid)return reply(403,{error:"licence_expired_or_inactive"});
+    }
+   }else if(isBatch){
     if(!authenticated(req,process.env.EPOS_STAGING_API_KEY))return reply(401,{error:"manager_authorisation_required"});
    }else{
     device=await authenticateDevice(pool,req);
@@ -59,6 +93,7 @@ http.createServer(async(req,res)=>{
     return card?reply(200,{card}):reply(404,{error:"card_not_found"});
    }
    if(typeof input.id!=="string"||!cards.uuidPattern.test(input.id))return reply(400,{error:"invalid_batch_id"});
+   if(staff)await staffAuth.audit(pool,device,staff,input.reprint===true?"cards.reprint.request":"cards.register.request");
    const batch=input.reprint===true?await cards.getBatch(pool,input.id):await cards.registerBatch(pool,input);
    if(!batch?.length)return reply(input.reprint===true?404:400,{error:"batch_unavailable"});
    return reply(200,{id:input.id,cards:batch.map(card=>{
