@@ -39,8 +39,7 @@ button{cursor:pointer}button:disabled{cursor:default}
 <a href="/manager">Return to Manager</a>
 <h1>Print cards</h1>
 <section>
-<label for="managerKey">EPOS manager key</label>
-<input id="managerKey" type="password" autocomplete="off">
+<div id="legacyAccess"><label for="managerKey">EPOS manager key</label><input id="managerKey" type="password" autocomplete="off"></div><button id="staffLogout" hidden>Switch staff / lock</button>
 <label for="kind">Card type</label>
 <select id="kind"><option value="gift">Gift card</option><option value="loyalty">Loyalty card</option><option value="charity">Charity voucher</option></select>
 <label for="quantity">Number of cards</label>
@@ -59,6 +58,7 @@ button{cursor:pointer}button:disabled{cursor:default}
 </section>
 </main>
 <div id="preview" aria-label="Card print preview"></div>
+<script src="/staff-login.js"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -104,8 +104,7 @@ function render(){
 
 async function load(reprint){
  if(busy)return;
- const key=$("managerKey").value.trim();
- if(!key){$("status").textContent="Enter the manager key.";return}
+ let auth;try{auth=await lindusStaff.config()?await lindusStaff.headers("cards.print"):{"x-epos-staging-key":$("managerKey").value.trim()}}catch(e){$("status").textContent=e.message;return}
  let payload;
  if(reprint){
   payload={id:$("batchId").value.trim(),reprint:true};
@@ -125,7 +124,7 @@ async function load(reprint){
  cards=[];
  $("status").textContent="Contacting EPOS…";
  try{
-  const res=await fetch("/api/cards/batch",{method:"POST",headers:{"x-epos-staging-key":key,"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const res=await fetch("/api/cards/batch",{method:"POST",headers:{...auth,"Content-Type":"application/json"},body:JSON.stringify(payload)});
   const data=await res.json();
   if(!res.ok)throw Error(data.error);
   cards=data.cards;
@@ -143,6 +142,8 @@ async function load(reprint){
   $("print").disabled=$("selection").disabled=cards.length===0;
  }
 }
+lindusStaff.config().then(on=>{$("legacyAccess").hidden=on;$("staffLogout").hidden=!on}).catch(()=>{$("status").textContent="Staff access unavailable."});
+$("staffLogout").onclick=async()=>{await lindusStaff.logout();cards=[];$("preview").replaceChildren();$("print").disabled=$("selection").disabled=true};
 $("create").onclick=()=>load(false);
 $("recover").onclick=()=>load(true);
 $("selection").onchange=render;
