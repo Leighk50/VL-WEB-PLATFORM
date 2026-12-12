@@ -22,7 +22,7 @@ async function getBatch(db, id) {
  if (!rows.length || !Number.isInteger(rows[0].quantity) || rows[0].quantity < 1 || rows[0].quantity > 100 || rows.length !== rows[0].quantity) return [];
  const seen = new Set();
  for (const [index, row] of rows.entries()) {
-  if (row.quantity !== rows.length || row.kind !== rows[0].kind || !kinds.has(row.kind) || row.position !== index + 1 || normalizeCode(row.code) !== row.code || seen.has(row.code)) return [];
+  if (row.quantity !== rows.length || row.kind !== rows[0].kind || !kinds.has(row.kind) || row.position !== index + 1 || typeof row.code !== "string" || normalizeCode(row.code) !== row.code || seen.has(row.code)) return [];
   seen.add(row.code);
  }
  return rows.map(({kind, code}) => ({kind, code}));
