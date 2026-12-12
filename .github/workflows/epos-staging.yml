@@ -37,7 +37,7 @@ jobs:
       - name: Validate EPOS source and tests
         run: |
           node --check epos/catalogue.js
-          node --test epos/catalogue.test.js epos/admin-integration.test.js epos/catalogue-import.test.js epos/shared-orders.test.js epos/shared-read-api.test.js epos/device-auth.test.js epos/device-pairing.test.js epos/shared-till.test.js epos/site-licensing.test.js epos/browser-licensing.test.js epos/licence-management.test.js epos/master-till.test.js epos/print-queue.test.js epos/cards.test.js epos/bill-print.test.js epos/starter-serving.test.js
+          node --test epos/catalogue.test.js epos/admin-integration.test.js epos/catalogue-import.test.js epos/shared-orders.test.js epos/shared-read-api.test.js epos/device-auth.test.js epos/device-pairing.test.js epos/shared-till.test.js epos/site-licensing.test.js epos/browser-licensing.test.js epos/licence-management.test.js epos/master-till.test.js epos/print-queue.test.js epos/cards.test.js epos/staff-auth.test.js epos/bill-print.test.js epos/starter-serving.test.js
       - name: Build isolated EPOS staging package
         run: |
           mkdir -p epos-staging
@@ -55,6 +55,7 @@ jobs:
           cp public/kitchen-display-preview.html epos-staging/kitchen.html
           cp public/epos-catalogue-preview.html epos-staging/catalogue.html
           cp epos/catalogue-import.json epos-staging/catalogue-data.json
+          cp epos/staff-auth.js epos/staff-login.js epos-staging/
           cp epos/cards.js epos/card-print.html epos/card-lookup.html epos-staging/
           cp epos/staging-server.js epos-staging/server.js
           cp epos/shared-read-api.js epos-staging/shared-read-api.js
