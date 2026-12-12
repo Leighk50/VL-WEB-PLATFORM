@@ -11,17 +11,27 @@ function normalizeCode(input) {
 }
 
 async function getBatch(db, id) {
+ if (typeof id !== "string" || !uuidPattern.test(id)) return [];
  const {rows} = await db.query(
-  `SELECT b.kind,c.code FROM epos_card_batches b
+  `SELECT b.kind,b.quantity,c.code,c.position FROM epos_card_batches b
    JOIN epos_cards c ON c.batch_id=b.id AND c.venue_id=b.venue_id
    JOIN epos_venues v ON v.id=b.venue_id
    WHERE v.code='VL' AND b.id=$1 ORDER BY c.position`, [id]
  );
- return rows;
+ // Never reprint an incomplete or inconsistent batch. Return the original public shape.
+ if (!rows.length || !Number.isInteger(rows[0].quantity) || rows[0].quantity < 1 || rows[0].quantity > 100 || rows.length !== rows[0].quantity) return [];
+ const seen = new Set();
+ for (const [index, row] of rows.entries()) {
+  if (row.quantity !== rows.length || row.kind !== rows[0].kind || !kinds.has(row.kind) || row.position !== index + 1 || normalizeCode(row.code) !== row.code || seen.has(row.code)) return [];
+  seen.add(row.code);
+ }
+ return rows.map(({kind, code}) => ({kind, code}));
 }
 
-async function registerBatch(pool, {id, kind, quantity}) {
- if (!uuidPattern.test(id) || !kinds.has(kind) || !Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+async function registerBatch(pool, input) {
+ if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+ const {id, kind, quantity} = input;
+ if (typeof id !== "string" || !uuidPattern.test(id) || !kinds.has(kind) || !Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
   return null;
  }
  const db = await pool.connect();
@@ -56,6 +66,7 @@ async function registerBatch(pool, {id, kind, quantity}) {
 }
 
 async function lookupCard(pool, venueId, code) {
+ if (typeof venueId !== "string" || !venueId || typeof code !== "string" || normalizeCode(code) !== code) return null;
  const {rows} = await pool.query(
   `SELECT c.code,b.kind FROM epos_cards c
    JOIN epos_card_batches b ON b.id=c.batch_id AND b.venue_id=c.venue_id
